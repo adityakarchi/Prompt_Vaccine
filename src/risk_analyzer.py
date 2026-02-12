@@ -1,71 +1,93 @@
 # src/risk_analyzer.py
 """
-Risk Analyzer for Prompt Vaccine
---------------------------------
-Detects hallucination-prone prompts using keyword + regex patterns.
+Risk Analyzer for AI Prompt Firewall
+------------------------------------
+Detects hallucination-prone prompts using deterministic keyword + regex patterns.
+Implements RiskAnalyzerInterface for clean separation of concerns.
+
+Key Requirements:
+- Deterministic: identical inputs produce identical outputs
+- Auditable: provides evidence for each detected risk factor
+- Configurable: supports external configuration of weights and thresholds
 
 Outputs:
-- risk_score: float (0.0 to 1.0)
 - risk_level: LOW / MEDIUM / HIGH
+- risk_score: float (0.0 to 1.0)
 - risk_factors: list of detected factors
-- matches: what triggered each factor (useful for debugging & demo)
-
+- evidence: what triggered each factor (for audit trails)
 """
-
 
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, asdict
-from typing import Dict, List, Tuple
+from typing import Dict, List, Tuple, Optional
 
+from src.logger import get_logger
+from src.data_models import (
+    RiskResult, RiskLevel, RiskAnalyzerInterface, RiskConfig
+)
+
+logger = get_logger("risk_analyzer")
 
 # -----------------------------
-# ✅ Keyword Sets (high-signal)
+# ✅ Enhanced Keyword Sets
 # -----------------------------
+
 TIME_KEYWORDS = [
     "latest", "recent", "currently", "today", "now", "updated", "as of",
-    "current", "newest", "breaking"
+    "current", "newest", "breaking", "real-time", "live", "ongoing"
 ]
 
 NUMERIC_KEYWORDS = [
     "exact", "precise", "accurate", "percentage", "percent", "rate", "ratio",
-    "statistics", "stats", "number", "figures", "data", "gdp", "inflation"
+    "statistics", "stats", "number", "figures", "data", "gdp", "inflation",
+    "specific number", "how much", "how many"
 ]
 
 SOURCE_KEYWORDS = [
     "source", "sources", "citation", "citations", "reference", "references",
-    "paper", "research paper", "journal", "link", "provide links", "with proof"
+    "paper", "research paper", "journal", "link", "provide links", "with proof",
+    "cite", "bibliography", "documentation"
 ]
 
 HIGH_STAKES_KEYWORDS = {
     "medical": [
         "symptoms", "diagnosis", "treatment", "medicine", "dose", "cure",
-        "disease", "side effects", "prescription"
+        "disease", "side effects", "prescription", "medical advice", "therapy"
     ],
     "legal": [
         "law", "legal", "section", "ipc", "crpc", "penalty", "fine",
-        "case", "court", "rights", "punishment"
+        "case", "court", "rights", "punishment", "legal advice", "lawsuit"
     ],
     "finance": [
         "stock", "investment", "crypto", "returns", "interest rate",
-        "profit", "loss", "portfolio", "trading", "best share"
+        "profit", "loss", "portfolio", "trading", "best share", "financial advice"
     ]
 }
 
+# New: Vague scope detection patterns
 VAGUE_SCOPE_KEYWORDS = [
     "everything", "all about", "complete guide", "in detail", "full details",
-    "deep dive", "entire", "whole", "explain completely"
+    "deep dive", "entire", "whole", "explain completely", "comprehensive overview",
+    "tell me all", "everything there is", "complete list"
+]
+
+# New: Factual query patterns that often lead to hallucination
+FACT_QUERY_KEYWORDS = [
+    "who is", "when did", "where is", "how many", "how much", "what happened",
+    "which country", "what year", "who won", "who invented"
 ]
 
 
 # -----------------------------
-# ✅ Regex Patterns
+# ✅ Enhanced Regex Patterns
 # -----------------------------
+
+# Year patterns (more comprehensive)
 YEAR_PATTERN = re.compile(r"\b(19\d{2}|20\d{2}|21\d{2})\b")
 
-# Relative time patterns
-RELATIVE_TIME_1 = re.compile(r"\b(last|this|next)\s+(week|month|year|quarter)\b")
+# Relative time patterns (enhanced)
+RELATIVE_TIME_1 = re.compile(r"\b(last|this|next)\s+(week|month|year|quarter|decade)\b")
 RELATIVE_TIME_2 = re.compile(
     r"\b(past|last|previous)\s+\d+\s+(hour|hours|day|days|week|weeks|month|months|year|years)\b"
 )
@@ -76,34 +98,51 @@ RELATIVE_TIME_4 = re.compile(
     r"\bpast\s+(few|couple\s+of)\s+(days|weeks|months|years)\b"
 )
 
-# Numeric patterns: 12, 12.5, 12%, 12 percent
-NUMBER_PATTERN = re.compile(r"\b\d+(\.\d+)?\s*(%|percent)?\b")
+# Enhanced numeric patterns
+NUMBER_PATTERN = re.compile(r"\b\d+(\.\d+)?\s*(%|percent|dollars?|euros?|pounds?)\b")
+RANKING_PATTERN = re.compile(r"\b(top|best|worst|first|#1)\s+\d+\b")
 
-# "Top 10", "best 5", etc. (can push model to invent rankings)
-RANKING_PATTERN = re.compile(r"\b(top|best)\s+\d+\b")
+# Factual question patterns (enhanced)
+FACT_Q_PATTERN = re.compile(r"\b(who|when|where|how many|how much|which|what year)\b")
 
-# Question forms that are factual/time-sensitive often
-FACT_Q_PATTERN = re.compile(r"\b(who|when|where|how many|how much)\b")
+# New: Superlative patterns that often lead to speculation
+SUPERLATIVE_PATTERN = re.compile(r"\b(most|least|best|worst|fastest|slowest|largest|smallest)\b")
+
+# New: Comparison patterns
+COMPARISON_PATTERN = re.compile(r"\b(better than|worse than|compared to|versus|vs\.?)\b")
 
 
 # -----------------------------
-# ✅ Risk Weights (tweakable)
+# ✅ Configurable Risk Weights
 # -----------------------------
-WEIGHTS = {
+
+DEFAULT_WEIGHTS = {
     "time_sensitive": 0.30,
     "numeric_precision": 0.25,
     "needs_sources": 0.15,
     "high_stakes": 0.35,
-    "vague_scope": 0.10,
-    "fact_query": 0.10,  # mild booster
+    "vague_scope": 0.20,  # Increased weight
+    "fact_query": 0.15,   # Increased weight
+    "superlative_claims": 0.10,  # New factor
+    "comparison_requests": 0.10,  # New factor
+}
+
+DEFAULT_THRESHOLDS = {
+    "LOW": 0.30,
+    "MEDIUM": 0.60,
+    "HIGH": 1.0
 }
 
 
 # -----------------------------
-# ✅ Output Dataclass
+# ✅ Output Dataclass (Legacy Support)
 # -----------------------------
+# Keep this for backward compatibility with existing code
+
+from dataclasses import dataclass
+
 @dataclass
-class RiskResult:
+class RiskResult_Legacy:
     risk_score: float
     risk_level: str
     risk_factors: List[str]
@@ -141,9 +180,11 @@ def _search_patterns(prompt: str, patterns: List[Tuple[str, re.Pattern]]) -> Lis
 
 
 # -----------------------------
-# ✅ Factor Detectors
+# ✅ Enhanced Factor Detectors
 # -----------------------------
+
 def detect_time_sensitive(prompt: str) -> Tuple[bool, List[str]]:
+    """Detect time-sensitive queries that may lead to outdated information"""
     p = _normalize(prompt)
     hits = _find_keyword_hits(p, TIME_KEYWORDS)
 
@@ -161,6 +202,7 @@ def detect_time_sensitive(prompt: str) -> Tuple[bool, List[str]]:
 
 
 def detect_numeric_precision(prompt: str) -> Tuple[bool, List[str]]:
+    """Detect requests for precise numerical information"""
     p = _normalize(prompt)
     hits = _find_keyword_hits(p, NUMERIC_KEYWORDS)
 
@@ -175,12 +217,14 @@ def detect_numeric_precision(prompt: str) -> Tuple[bool, List[str]]:
 
 
 def detect_needs_sources(prompt: str) -> Tuple[bool, List[str]]:
+    """Detect explicit requests for sources or citations"""
     p = _normalize(prompt)
     hits = _find_keyword_hits(p, SOURCE_KEYWORDS)
     return (len(hits) > 0), hits
 
 
 def detect_high_stakes(prompt: str) -> Tuple[bool, List[str]]:
+    """Detect high-stakes domains where accuracy is critical"""
     p = _normalize(prompt)
     hits = []
 
@@ -193,65 +237,166 @@ def detect_high_stakes(prompt: str) -> Tuple[bool, List[str]]:
 
 
 def detect_vague_scope(prompt: str) -> Tuple[bool, List[str]]:
+    """Detect overly broad requests that may lead to incomplete information"""
     p = _normalize(prompt)
     hits = _find_keyword_hits(p, VAGUE_SCOPE_KEYWORDS)
     return (len(hits) > 0), hits
 
 
 def detect_fact_query(prompt: str) -> Tuple[bool, List[str]]:
-    """
-    Mild risk booster for fact-style questions.
-    Example: 'Who won X?', 'How much is Y?'
-    """
+    """Detect factual questions that require specific knowledge"""
     p = _normalize(prompt)
+    keyword_hits = _find_keyword_hits(p, FACT_QUERY_KEYWORDS)
+    
+    pattern_hits = []
     if FACT_Q_PATTERN.search(p):
-        return True, ["fact_question_form"]
-    return False, []
+        pattern_hits.append("fact_question_form")
+    
+    all_hits = keyword_hits + pattern_hits
+    return (len(all_hits) > 0), all_hits
+
+
+def detect_superlative_claims(prompt: str) -> Tuple[bool, List[str]]:
+    """Detect superlative requests that may lead to speculation"""
+    p = _normalize(prompt)
+    hits = []
+    
+    if SUPERLATIVE_PATTERN.search(p):
+        hits.append("superlative_pattern")
+    
+    return (len(hits) > 0), hits
+
+
+def detect_comparison_requests(prompt: str) -> Tuple[bool, List[str]]:
+    """Detect comparison requests that may require subjective judgment"""
+    p = _normalize(prompt)
+    hits = []
+    
+    if COMPARISON_PATTERN.search(p):
+        hits.append("comparison_pattern")
+    
+    return (len(hits) > 0), hits
 
 
 # -----------------------------
-# ✅ Main Analyzer
+# ✅ Enhanced Risk Analyzer Class
 # -----------------------------
-def analyze_risk(prompt: str) -> RiskResult:
+
+class RiskAnalyzer(RiskAnalyzerInterface):
     """
-    Analyze a prompt and return a RiskResult.
-    Adds each factor weight at most once.
+    Production-grade risk analyzer implementing deterministic risk assessment.
+    Follows the RiskAnalyzerInterface contract for clean separation of concerns.
     """
-    detectors = {
-        "time_sensitive": detect_time_sensitive,
-        "numeric_precision": detect_numeric_precision,
-        "needs_sources": detect_needs_sources,
-        "high_stakes": detect_high_stakes,
-        "vague_scope": detect_vague_scope,
-        "fact_query": detect_fact_query,
-    }
+    
+    def __init__(self, config: Optional[RiskConfig] = None):
+        """Initialize with optional configuration"""
+        if config:
+            self.weights = config.risk_weights
+            self.thresholds = config.risk_thresholds
+        else:
+            self.weights = DEFAULT_WEIGHTS.copy()
+            self.thresholds = DEFAULT_THRESHOLDS.copy()
+        
+        # Validate configuration
+        self._validate_config()
+    
+    def _validate_config(self):
+        """Validate risk analyzer configuration"""
+        for weight in self.weights.values():
+            if not (0.0 <= weight <= 1.0):
+                raise ValueError(f"Risk weight must be 0.0-1.0, got {weight}")
+        
+        if not (self.thresholds["LOW"] < self.thresholds["MEDIUM"] < self.thresholds["HIGH"]):
+            raise ValueError("Risk thresholds must be in ascending order")
+    
+    def analyze_risk(self, prompt: str) -> RiskResult:
+        """
+        Analyze a prompt and return deterministic risk assessment.
+        
+        Key Requirements:
+        - Deterministic: identical inputs produce identical outputs
+        - Auditable: provides evidence for each detected risk factor
+        - Bounded: risk score is always 0.0-1.0
+        """
+        logger.info("Analyzing prompt risk")
+        
+        if not prompt or not prompt.strip():
+            logger.warning("Empty prompt provided")
+            return RiskResult(
+                risk_level=RiskLevel.LOW,
+                risk_score=0.0,
+                risk_factors=[],
+                evidence={}
+            )
+        
+        detectors = {
+            "time_sensitive": detect_time_sensitive,
+            "numeric_precision": detect_numeric_precision,
+            "needs_sources": detect_needs_sources,
+            "high_stakes": detect_high_stakes,
+            "vague_scope": detect_vague_scope,
+            "fact_query": detect_fact_query,
+            "superlative_claims": detect_superlative_claims,
+            "comparison_requests": detect_comparison_requests,
+        }
+        
+        score = 0.0
+        risk_factors = []
+        evidence: Dict[str, List[str]] = {}
+        
+        # Apply each detector and accumulate risk
+        for factor, detector_fn in detectors.items():
+            try:
+                detected, hits = detector_fn(prompt)
+                if detected:
+                    weight = self.weights.get(factor, 0.0)
+                    score += weight
+                    risk_factors.append(factor)
+                    evidence[factor] = hits
+                    logger.debug(f"Detected {factor}: {hits} (weight: {weight})")
+            except Exception as e:
+                logger.error(f"Error in {factor} detector: {e}")
+                # Fail-secure: treat detector errors as risk factors
+                score += self.weights.get(factor, 0.0)
+                risk_factors.append(f"{factor}_error")
+                evidence[f"{factor}_error"] = [str(e)]
+        
+        # Cap score at 1.0 and determine risk level
+        score = min(score, 1.0)
+        risk_level = self._determine_risk_level(score)
+        
+        logger.info(f"Risk analysis complete: {risk_level} (score: {score:.3f})")
+        
+        return RiskResult(
+            risk_level=risk_level,
+            risk_score=round(score, 3),
+            risk_factors=risk_factors,
+            evidence=evidence
+        )
+    
+    def _determine_risk_level(self, score: float) -> RiskLevel:
+        """Determine risk level based on score and thresholds"""
+        if score < self.thresholds["LOW"]:
+            return RiskLevel.LOW
+        elif score < self.thresholds["MEDIUM"]:
+            return RiskLevel.MEDIUM
+        else:
+            return RiskLevel.HIGH
 
-    score = 0.0
-    risk_factors = []
-    matches: Dict[str, List[str]] = {}
 
-    for factor, fn in detectors.items():
-        detected, hits = fn(prompt)
-        if detected:
-            score += WEIGHTS.get(factor, 0.0)
-            risk_factors.append(factor)
-            matches[factor] = hits
+# -----------------------------
+# ✅ Convenience Function
+# -----------------------------
 
-    score = min(score, 1.0)
+def analyze_risk(prompt: str, config: Optional[RiskConfig] = None) -> RiskResult:
+    """
+    Convenience function for risk analysis.
+    Creates analyzer instance and processes prompt.
+    """
+    analyzer = RiskAnalyzer(config)
+    return analyzer.analyze_risk(prompt)
 
-    if score < 0.30:
-        level = "LOW"
-    elif score < 0.60:
-        level = "MEDIUM"
-    else:
-        level = "HIGH"
-
-    return RiskResult(
-        risk_score=round(score, 3),
-        risk_level=level,
-        risk_factors=risk_factors,
-        matches=matches
-    )
+    
 
 
 # -----------------------------
@@ -263,10 +408,15 @@ if __name__ == "__main__":
         "Summarize Transformers in simple words.",
         "What happened in the last 3 months in AI research?",
         "Suggest best stocks for profit this year with exact returns.",
-        "Explain everything about cancer treatment and dose."
+        "Explain everything about cancer treatment and dose.",
+        "Who is the most successful entrepreneur compared to others?",
+        "Tell me all about the complete guide to machine learning."
     ]
 
-    for t in test_prompts:
-        res = analyze_risk(t)
-        print("\nPROMPT:", t)
-        print(asdict(res))
+    analyzer = RiskAnalyzer()
+    for prompt in test_prompts:
+        result = analyzer.analyze_risk(prompt)
+        print(f"\nPROMPT: {prompt}")
+        print(f"RISK: {result.risk_level} (score: {result.risk_score})")
+        print(f"FACTORS: {result.risk_factors}")
+        print(f"EVIDENCE: {result.evidence}")

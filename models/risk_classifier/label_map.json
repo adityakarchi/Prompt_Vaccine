@@ -1,0 +1,26 @@
+{
+  "label_list": [
+    "fact_query",
+    "high_stakes",
+    "needs_sources",
+    "numeric_precision",
+    "time_sensitive",
+    "vague_scope"
+  ],
+  "label2id": {
+    "fact_query": 0,
+    "high_stakes": 1,
+    "needs_sources": 2,
+    "numeric_precision": 3,
+    "time_sensitive": 4,
+    "vague_scope": 5
+  },
+  "id2label": {
+    "0": "fact_query",
+    "1": "high_stakes",
+    "2": "needs_sources",
+    "3": "numeric_precision",
+    "4": "time_sensitive",
+    "5": "vague_scope"
+  }
+}
