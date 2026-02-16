@@ -469,7 +469,7 @@ def page_audit_explorer():
                     names=decision_counts.index,
                     title="Firewall Decisions"
                 )
-                st.plotly_chart(fig, use_container_width=True)
+                st.plotly_chart(fig, width='stretch')
                 
                 # Detailed log table
                 st.subheader("📋 Detailed Audit Logs")
@@ -491,7 +491,7 @@ def page_audit_explorer():
                 
                 st.dataframe(
                     display_df,
-                    use_container_width=True,
+                    width='stretch',
                     hide_index=True
                 )
                 
@@ -627,7 +627,7 @@ def page_governance_metrics():
                             "BLOCK": "#dc3545"
                         }
                     )
-                    st.plotly_chart(fig, use_container_width=True)
+                    st.plotly_chart(fig, width='stretch')
             
             with col2:
                 if stats["decisions"]:
@@ -644,7 +644,7 @@ def page_governance_metrics():
                         }
                     )
                     fig.update_layout(showlegend=False)
-                    st.plotly_chart(fig, use_container_width=True)
+                    st.plotly_chart(fig, width='stretch')
             
             # Intent distribution
             st.subheader("🎯 Intent Distribution")
@@ -657,7 +657,7 @@ def page_governance_metrics():
                         names=list(stats["intents"].keys()),
                         title="Intent Classifications"
                     )
-                    st.plotly_chart(fig, use_container_width=True)
+                    st.plotly_chart(fig, width='stretch')
             
             with col2:
                 if stats["intents"]:
@@ -667,7 +667,7 @@ def page_governance_metrics():
                         y=list(stats["intents"].values()),
                         title="Intent Counts"
                     )
-                    st.plotly_chart(fig, use_container_width=True)
+                    st.plotly_chart(fig, width='stretch')
             
             # Role distribution
             st.subheader("👥 User Role Distribution")
@@ -680,7 +680,7 @@ def page_governance_metrics():
                         names=list(stats["roles"].keys()),
                         title="User Roles"
                     )
-                    st.plotly_chart(fig, use_container_width=True)
+                    st.plotly_chart(fig, width='stretch')
                 
                 with col2:
                     # Display role-specific metrics

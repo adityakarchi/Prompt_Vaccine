@@ -33,7 +33,7 @@ The central orchestrator that enforces strict execution order and maintains comp
 
 import time
 import uuid
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Optional, Dict, Any
 
 from src.logger import get_logger
@@ -248,7 +248,7 @@ class FirewallController:
                 action=EnforcementAction.BLOCK,
                 rule_matched="ERROR_FALLBACK",
                 explanation=f"Policy engine error: {e}",
-                metadata={"timestamp": datetime.utcnow().isoformat()},
+                metadata={"timestamp": datetime.now(timezone.utc).isoformat()},
             )
 
     def _execute_sanitization(
@@ -296,7 +296,7 @@ class FirewallController:
 
         return AuditEntry(
             entry_id=str(uuid.uuid4()),
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
             session_id=session_id,
             org_id=org_id,
             user_role=user_role,
@@ -347,7 +347,7 @@ class FirewallController:
 
         audit_entry = AuditEntry(
             entry_id=str(uuid.uuid4()),
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
             session_id=session_id,
             org_id=org_id,
             user_role=user_role,

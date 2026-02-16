@@ -20,7 +20,7 @@ Outputs (EXACTLY ONE):
 """
 
 from typing import Dict, Optional
-from datetime import datetime
+from datetime import datetime, timezone
 
 from src.logger import get_logger
 from src.data_models import (
@@ -248,7 +248,7 @@ class PolicyEngine(PolicyEngineInterface):
                         "intent": intent.value,
                         "risk_level": risk_level.value,
                         "user_role": user_role.value,
-                        "timestamp": datetime.utcnow().isoformat()
+                        "timestamp": datetime.now(timezone.utc).isoformat()
                     }
                 )
             
@@ -271,7 +271,7 @@ class PolicyEngine(PolicyEngineInterface):
                     "intent": intent.value,
                     "risk_level": risk_level.value,
                     "user_role": user_role.value,
-                    "timestamp": datetime.utcnow().isoformat()
+                    "timestamp": datetime.now(timezone.utc).isoformat()
                 }
             )
             
@@ -286,7 +286,7 @@ class PolicyEngine(PolicyEngineInterface):
                     "policy_version": self.policy_version,
                     "decision_type": "error_fallback",
                     "error": str(e),
-                    "timestamp": datetime.utcnow().isoformat()
+                    "timestamp": datetime.now(timezone.utc).isoformat()
                 }
             )
     
