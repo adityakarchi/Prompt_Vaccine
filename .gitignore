@@ -6,6 +6,7 @@ __pycache__/
 .env
 venv/
 .env.*
+.streamlit/secrets.toml
 
 # Models (too large)
 models/**/pytorch_model.bin

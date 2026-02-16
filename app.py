@@ -26,6 +26,9 @@ import plotly.express as px
 import plotly.graph_objects as go
 from datetime import datetime, timedelta
 import json
+import threading
+import time
+import os
 from typing import Dict, List, Any, Optional
 
 # -----------------------------
@@ -35,6 +38,61 @@ from typing import Dict, List, Any, Optional
 # FastAPI backend configuration
 API_BASE_URL = "http://localhost:8000"
 API_TIMEOUT = 30  # seconds
+
+# -----------------------------
+# 🚀 Embedded FastAPI Backend
+# -----------------------------
+
+def _inject_secrets_to_env():
+    """Inject Streamlit secrets into os.environ so the FastAPI
+    backend can read GROQ_API_KEY, LLM_ENABLED, etc. on Streamlit Cloud
+    where there is no .env file."""
+    try:
+        secrets = st.secrets
+        for key in ["GROQ_API_KEY", "LLM_ENABLED"]:
+            if key in secrets and key not in os.environ:
+                os.environ[key] = str(secrets[key])
+    except Exception:
+        pass  # secrets not available (local dev with .env) — that's fine
+
+def _start_fastapi_background():
+    """Start the FastAPI backend in a background daemon thread.
+    This allows deploying both Streamlit UI and FastAPI API
+    together on Streamlit Cloud (or any single-process host).
+    """
+    # Only start once per process
+    if getattr(_start_fastapi_background, "_started", False):
+        return
+    _start_fastapi_background._started = True
+
+    # Push Streamlit secrets into env vars for the backend
+    _inject_secrets_to_env()
+
+    def _run_server():
+        try:
+            import uvicorn
+            from dotenv import load_dotenv
+            load_dotenv()  # loads .env locally; no-op on Streamlit Cloud
+            from api_server import app as fastapi_app  # import the FastAPI app
+            uvicorn.run(fastapi_app, host="127.0.0.1", port=8000, log_level="warning")
+        except Exception as e:
+            print(f"[Embedded FastAPI] Failed to start: {e}")
+
+    thread = threading.Thread(target=_run_server, daemon=True, name="fastapi-backend")
+    thread.start()
+
+    # Wait for the server to become ready (up to 15 seconds)
+    for _ in range(30):
+        try:
+            resp = requests.get(f"{API_BASE_URL}/health", timeout=1)
+            if resp.status_code == 200:
+                break
+        except Exception:
+            pass
+        time.sleep(0.5)
+
+# Auto-start the embedded backend
+_start_fastapi_background()
 
 # Page configuration
 st.set_page_config(

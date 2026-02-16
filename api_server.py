@@ -24,6 +24,10 @@ from pydantic import BaseModel, Field
 from typing import List, Dict, Any, Optional
 from datetime import datetime
 import uvicorn
+from dotenv import load_dotenv
+
+# Load environment variables from .env file
+load_dotenv()
 
 from src.firewall_controller import FirewallController
 from src.audit_logger import get_audit_logger
@@ -117,8 +121,16 @@ app.add_middleware(
 )
 
 # Initialize components
+# Initialize components
 firewall_controller = FirewallController()
 audit_logger = get_audit_logger()
+
+# Startup check for LLM availability
+logger.info("Performing startup diagnostics...")
+if firewall_controller.llm_client.is_available():
+    logger.info("✅ LLM Client is configured and available")
+else:
+    logger.warning("⚠️ LLM Client is unavailable. Check your GROQ_API_KEY in .env")
 
 # -----------------------------
 # 🛡️ Firewall Endpoints
